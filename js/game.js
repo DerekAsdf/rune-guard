@@ -12,9 +12,9 @@
       brown:  { balloons: 3, prob: 0.15, coins: 5, score: 4, color: '#8b5a2b', label: 'Brown soldier' },
       king:   { balloons: 30, prob: 0, coins: 30, score: 20, color: '#c0392b', label: 'King' },
     },
-    defaultSpeed: { normal: 1, gold: 1, purple: 1, brown: 1, king: 0.2 },
+    defaultSpeed: { normal: 1, gold: 1, purple: 1, brown: 1, king: 0.2, spawn: 1 },
     kingEvery: 100, kingActive: 5,
-    spawnMin: 1, spawnMax: 3,
+    spawn: { def: 1, min: 0.5, max: 5, step: 0.5 }, // seconds per soldier
     chestEvery: 45, chestHits: 6, chestCoins: 20, chestTime: 12,
     spells: [
       { id: 'slow', rune: 'spell_slow', price: 20, name: '緩速', color: '#3498db' },
@@ -231,9 +231,9 @@
 
     G.nextSpawn -= dt;
     if (G.nextSpawn <= 0) {
-      const n = Math.random() < 0.5 ? 1 : 2;
-      for (let i = 0; i < n; i++) spawnSoldier();
-      G.nextSpawn = rand(CFG.spawnMin, CFG.spawnMax);
+      spawnSoldier();
+      G.nextSpawn += speeds.spawn;
+      if (G.nextSpawn < 0) G.nextSpawn = speeds.spawn;
     }
     G.nextChest -= dt;
     if (G.nextChest <= 0) { spawnChest(); G.nextChest = CFG.chestEvery; }
@@ -492,7 +492,7 @@
     let len = 0;
     for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     let color = '#aaa';
-    if (len >= 25 && mode === 'play') {
+    if (len >= 18 && mode === 'play') {
       const res = recognize(pts, candidates());
       if (res && res.score >= THRESHOLD) {
         const last = pts[pts.length - 1];
@@ -528,17 +528,26 @@
         <span class="arrows"><button data-t="${t}" data-d="1">▲</button><button data-t="${t}" data-d="-1">▼</button></span>`;
       box.appendChild(row);
     }
+    const sr = document.createElement('div');
+    sr.className = 'row';
+    sr.innerHTML = `<span class="lbl">SpawnRate</span><span class="val wide" id="v_spawn"></span>
+      <span class="arrows"><button data-t="spawn" data-d="1">▲</button><button data-t="spawn" data-d="-1">▼</button></span>`;
+    box.appendChild(sr);
     box.addEventListener('click', ev => {
       const b = ev.target.closest('button');
       if (!b) return;
       const t = b.dataset.t, d = +b.dataset.d;
-      speeds[t] = Math.round(Math.min(5, Math.max(0.1, speeds[t] + d * 0.1)) * 10) / 10;
+      if (t === 'spawn') {
+        const S = CFG.spawn;
+        speeds.spawn = Math.round(Math.min(S.max, Math.max(S.min, speeds.spawn + d * S.step)) * 10) / 10;
+      } else speeds[t] = Math.round(Math.min(5, Math.max(0.1, speeds[t] + d * 0.1)) * 10) / 10;
       store.set('rg_speeds', speeds);
       refreshMenu();
     });
   }
   function refreshMenu() {
     for (const t of TYPE_ORDER) $('v_' + t).textContent = speeds[t].toFixed(1);
+    $('v_spawn').textContent = `1 / ${speeds.spawn.toFixed(1)}s`;
     $('best').textContent = store.get('rg_best', 0);
   }
 

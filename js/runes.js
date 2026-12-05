@@ -123,7 +123,7 @@
   for (const id in RUNES) TEMPLATES[id] = normalize(RUNES[id].stroke);
 
   // Distance -> 0..1 similarity.
-  function toScore(d) { return Math.max(0, 1 - d / 6); }
+  function toScore(d) { return Math.max(0, 1 - d / 7); }
 
   // Recognise `points` against only the candidate rune ids.
   function recognize(points, candidates) {
