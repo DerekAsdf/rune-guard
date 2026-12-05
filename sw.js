@@ -1,4 +1,4 @@
-const CACHE = 'rune-guard-v2';
+const CACHE = 'rune-guard-v3';
 const FILES = ['./', 'index.html', 'js/runes.js', 'js/game.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

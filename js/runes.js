@@ -20,24 +20,39 @@
     return pts;
   }
 
-  // id -> { kind, name, stroke: [[x,y],...] }
+  // Chaikin smoothing for hand-traced point lists.
+  function smooth(pts, iters) {
+    for (let k = 0; k < (iters || 2); k++) {
+      const o = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        o.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+      }
+      o.push(pts[pts.length - 1]);
+      pts = o;
+    }
+    return pts;
+  }
+
+  // id -> { kind, name, stroke: [[x,y],...] (shown on balloons + main template),
+  //         alt: [stroke, ...] (extra templates: traced handwriting / variants) }
+  // Coordinates in any scale; everything is normalised before use.
   const RUNES = {
     rune_01: { kind: 'normal', name: 'V', stroke: [[0, 0], [0.5, 1], [1, 0]] },
     rune_02: { kind: 'normal', name: 'Λ', stroke: [[0, 1], [0.5, 0], [1, 1]] },
     rune_03: { kind: 'normal', name: '—', stroke: [[0, 0.5], [1, 0.5]] },
     rune_04: { kind: 'normal', name: '|', stroke: [[0.5, 0], [0.5, 1]] },
-    rune_05: { kind: 'normal', name: 'δ', stroke: [[0.2, 0], [0.72, 0.5]].concat(arc(0.5, 0.72, 0.28, -50, -410, 24)) },
+    // two arms crossing above a loop at the bottom (traced from Basic Runes.png)
+    rune_05: { kind: 'normal', name: 'γ', stroke: smooth([[75, 182], [92, 188], [106, 198], [118, 213], [126, 232], [128, 250], [127, 262], [112, 259], [98, 248], [95, 232], [102, 212], [116, 195], [132, 176]]) },
     rune_06: { kind: 'normal', name: 'U', stroke: [[0, 0], [0, 0.5]].concat(arc(0.5, 0.5, 0.5, 180, 0, 16)).concat([[1, 0]]) },
     rune_07: { kind: 'normal', name: 'Z', stroke: [[0, 0], [1, 0], [0, 1], [1, 1]] },
     rune_08: { kind: 'normal', name: 'ε', stroke: arc(0.5, 0.26, 0.26, -50, -270, 14, 0.45).concat(arc(0.5, 0.74, 0.26, -90, -310, 14, 0.45)) },
     rune_09: { kind: 'normal', name: 'S', stroke: arc(0.5, 0.25, 0.25, -10, -270, 14, 0.4).concat(arc(0.5, 0.75, 0.25, -90, 170, 14, 0.4)) },
     rune_10: { kind: 'normal', name: '▽', stroke: [[0, 0], [1, 0], [0.5, 0.9], [0, 0]] },
-    rune_11: { kind: 'purple', name: 'W', stroke: [[0, 0], [0.22, 1], [0.5, 0.3], [0.78, 1], [1, 0]] },
-    rune_12: { kind: 'purple', name: '9', stroke: arc(0.32, 0.3, 0.28, 0, -360, 24).concat([[0.6, 1]]) },
-    rune_13: { kind: 'purple', name: '∞', stroke: fn(t => {
-      const s = Math.sin(t), c = Math.cos(t), d = 1 + s * s;
-      return [0.5 + 0.5 * c / d, 0.5 + 0.55 * s * c / d];
-    }, 0, Math.PI * 2, 40) },
+    // purple runes traced from Purple Runes.png
+    rune_11: { kind: 'purple', name: 'ʄ', stroke: smooth([[142, 43], [165, 43], [178, 38], [189, 27], [187, 16], [178, 14], [171, 24], [176, 40], [180, 60], [182, 85], [183, 110], [182, 130], [177, 136], [167, 128], [162, 112], [168, 99], [185, 89], [205, 80], [227, 73]]) },
+    rune_12: { kind: 'purple', name: 'ɰ', stroke: smooth([[72, 240], [80, 270], [92, 298], [105, 282], [130, 245], [145, 270], [158, 288], [170, 280], [195, 235], [205, 260], [220, 292], [245, 250], [275, 203]], 1) },
+    rune_13: { kind: 'purple', name: 'ꝗ', stroke: smooth([[117, 445], [130, 430], [143, 410], [148, 380], [147, 350], [138, 335], [125, 340], [112, 360], [125, 370], [150, 378], [180, 383], [208, 380], [230, 365], [238, 345], [232, 333], [212, 333], [192, 347], [180, 370], [178, 400], [179, 430], [180, 458]]) },
     spell_slow: { kind: 'spell', name: '螺旋', stroke: fn(t => {
       const r = 0.5 * (1 - t / (Math.PI * 4.6));
       return [0.5 + r * Math.cos(t), 0.5 + r * Math.sin(t)];
@@ -50,6 +65,27 @@
     }, 0, Math.PI * 2, 48) },
     spell_back: { kind: 'spell', name: 'Ω', stroke: [[0, 1], [0.32, 1], [0.17, 0.7]].concat(arc(0.5, 0.48, 0.36, 145, 395, 20)).concat([[0.68, 1], [1, 1]]) },
   };
+
+
+  const ALT = {
+    rune_01: [[[30, 40], [32, 75], [40, 100], [55, 85], [70, 65], [90, 40]]],
+    rune_02: [[[130, 100], [140, 70], [155, 32], [165, 60], [175, 85], [177, 105]]],
+    rune_03: [[[223, 67], [260, 66], [289, 65]]],
+    rune_04: [[[333, 32], [333, 70], [330, 95], [328, 120]]],
+    rune_06: [smooth([[245, 180], [235, 195], [232, 212], [245, 226], [270, 231], [300, 230], [312, 218], [308, 198], [290, 182]])],
+    rune_07: [
+      [[77, 305], [127, 302], [120, 312], [85, 345], [52, 376], [95, 375], [135, 374]],
+      [[0.15, 0], [1, 0], [0, 1], [0.85, 1]],
+      [[0, 0], [0.6, 0], [0, 1], [0.6, 1]],
+      [[0, 0], [1, 0], [0, 0.6], [1, 0.6]],
+      [[0, 0], [0.9, 0.05], [0.1, 0.95], [1, 1]],
+      smooth([[0, 0], [0.8, 0], [1, 0.05], [0.1, 0.9], [0, 1], [1, 1]]),
+    ],
+    rune_08: [smooth([[285, 307], [265, 288], [240, 295], [238, 325], [262, 340], [250, 355], [255, 385], [285, 392], [303, 375]])],
+    rune_09: [smooth([[117, 407], [72, 403], [68, 425], [110, 435], [117, 465], [85, 468], [65, 455]])],
+    rune_10: [[[256, 480], [235, 455], [208, 438], [260, 433], [322, 431], [300, 452], [282, 475]]],
+  };
+  for (const id in ALT) RUNES[id].alt = ALT[id];
 
   const NORMAL = Object.keys(RUNES).filter(k => RUNES[k].kind === 'normal');
   const PURPLE = Object.keys(RUNES).filter(k => RUNES[k].kind === 'purple');
@@ -120,7 +156,7 @@
   }
 
   const TEMPLATES = {};
-  for (const id in RUNES) TEMPLATES[id] = normalize(RUNES[id].stroke);
+  for (const id in RUNES) TEMPLATES[id] = [RUNES[id].stroke].concat(RUNES[id].alt || []).map(normalize);
 
   // Distance -> 0..1 similarity.
   function toScore(d) { return Math.max(0, 1 - d / 7); }
@@ -133,7 +169,8 @@
     for (const id of candidates) {
       const t = TEMPLATES[id];
       if (!t) continue;
-      const s = toScore(greedyMatch(p, t));
+      let s = 0;
+      for (const v of t) s = Math.max(s, toScore(greedyMatch(p, v)));
       if (!best || s > best.score) { second = best; best = { id, score: s }; }
       else if (!second || s > second.score) second = { id, score: s };
     }
