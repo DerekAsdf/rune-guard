@@ -304,12 +304,16 @@
     ctx.restore();
   }
 
-  function drawBalloon(x, y, r, fill, rune, hx, hy) {
-    ctx.strokeStyle = '#555'; ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(hx, hy);
-    ctx.quadraticCurveTo((hx + x) / 2 + 6, (hy + y + r) / 2, x, y + r);
-    ctx.stroke();
+  // Two layers: strings (with the bodies) first, then balloons on top of everything.
+  function drawBalloon(x, y, r, fill, rune, hx, hy, layer) {
+    if (layer === 0) {
+      ctx.strokeStyle = '#555'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.quadraticCurveTo((hx + x) / 2 + 6, (hy + y + r) / 2, x, y + r);
+      ctx.stroke();
+      return;
+    }
     ctx.fillStyle = fill; ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.ellipse(x, y, r, r * 1.1, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     if (rune === '?') {
@@ -343,26 +347,27 @@
 
   const BALLOON_FILL = { normal: '#ffffff', gold: '#ffe066', purple: '#d7b4f3', brown: '#e8c9a8', king: '#ffffff' };
 
-  function drawEnemy(e) {
+  function drawEnemy(e, layer) {
     const T = CFG.types[e.type];
     const s = e.type === 'king' ? 1.5 : 1;
     const hx = e.x - 3 * s, hy = e.y - 46 * s;
     if (e.state === 'fly' || e.state === 'up') {
       if (e.type === 'king' && e.queue > 0) {
-        drawBalloon(e.x, e.y - 160, 16, '#ddd', '?', hx, hy);
-        ctx.fillStyle = '#555'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText('×' + e.queue, e.x, e.y - 132);
+        drawBalloon(e.x, e.y - 160, 16, '#ddd', '?', hx, hy, layer);
+        if (layer) ctx.fillStyle = '#555'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+        if (layer) ctx.fillText('×' + e.queue, e.x, e.y - 132);
       }
       e.runes.forEach((r, i) => {
         const [bx, by] = balloonPos(e, i);
-        drawBalloon(bx, by, CFG.balloonR, BALLOON_FILL[e.type], r, hx, hy);
+        drawBalloon(bx, by, CFG.balloonR, BALLOON_FILL[e.type], r, hx, hy, layer);
       });
     }
-    drawStick(e.x, e.y, T.color, s, e.type === 'king', e.state === 'dead');
+    if (!layer) drawStick(e.x, e.y, T.color, s, e.type === 'king', e.state === 'dead');
   }
 
-  function drawChest(c) {
-    if (c.state === 'fly') drawBalloon(c.x, c.y - 62, CFG.balloonR, '#ffd8a8', c.rune, c.x, c.y - 14);
+  function drawChest(c, layer) {
+    if (c.state === 'fly') drawBalloon(c.x, c.y - 62, CFG.balloonR, '#ffd8a8', c.rune, c.x, c.y - 14, layer);
+    if (layer) return;
     ctx.fillStyle = '#a0522d'; ctx.strokeStyle = '#5a2d0c'; ctx.lineWidth = 2;
     ctx.fillRect(c.x - 16, c.y - 14, 32, 22); ctx.strokeRect(c.x - 16, c.y - 14, 32, 22);
     ctx.fillStyle = '#f1c40f'; ctx.fillRect(c.x - 3, c.y - 8, 6, 7);
@@ -416,8 +421,10 @@
     ctx.fillStyle = '#fbfaf5'; ctx.fillRect(0, 0, W, H);
     if (!G) return;
     if (G.t < G.slowUntil) { ctx.fillStyle = 'rgba(52,152,219,0.08)'; ctx.fillRect(0, 0, W, GROUND); }
-    for (const e of G.enemies) drawEnemy(e);
-    if (G.chest) drawChest(G.chest);
+    for (const layer of [0, 1]) {
+      for (const e of G.enemies) drawEnemy(e, layer);
+      if (G.chest) drawChest(G.chest, layer);
+    }
     drawHud();
 
     for (const f of G.effects) {
