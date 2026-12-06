@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const { RUNES, NORMAL, PURPLE, recognize, THRESHOLD } = window.Runes;
+  const { IMG, NORMAL, PURPLE, recognize, THRESHOLD } = window.Runes;
 
   // ---------------- config ----------------
   const W = 360, H = 640, GROUND = 520;
@@ -14,13 +14,13 @@
     },
     defaultSpeed: { normal: 1, gold: 1, purple: 1, brown: 1, king: 0.2, spawn: 1 },
     kingEvery: 100, kingActive: 5,
-    spawn: { def: 1, min: 0.5, max: 5, step: 0.5 }, // seconds per soldier
-    chestEvery: 45, chestHits: 6, chestCoins: 20, chestTime: 12,
+    spawn: { def: 1, min: 0.1, max: 5, step: 0.1 }, // seconds per soldier
+    chestEvery: 45, chestHits: 6, chestCoins: 20, chestTime: 16,
     spells: [
       { id: 'slow', rune: 'spell_slow', price: 20, name: '緩速', color: '#3498db' },
-      { id: 'bolt', rune: 'spell_bolt', price: 30, name: '閃電', color: '#f1c40f' },
-      { id: 'fire', rune: 'spell_fire', price: 25, name: '火焰', color: '#e74c3c' },
-      { id: 'back', rune: 'spell_back', price: 40, name: '反向', color: '#16a085' },
+      { id: 'bolt', rune: 'spell_lightning', price: 60, name: '閃電', color: '#f1c40f' },
+      { id: 'fire', rune: 'spell_fire', price: 35, name: '火焰', color: '#e74c3c' },
+      { id: 'back', rune: 'spell_reverse', price: 75, name: '反向', color: '#16a085' },
     ],
     slowFactor: 0.25, slowTime: 5,
     balloonR: 19,
@@ -122,7 +122,7 @@
     if (e.type === 'brown') {
       const left = e.runes.length;
       const base = fallSpeed('brown');
-      e.vy = base * (left === 2 ? 1.2 : left === 1 ? 1.4 : 1);
+      e.vy = Math.sign(e.vy || 1) * base * (left === 2 ? 1.2 : left === 1 ? 1.4 : 1);
     }
     if (e.runes.length === 0) { killEnemy(e, true); return true; }
     return false;
@@ -173,7 +173,7 @@
     }
     let kills = 0, hit = false;
     for (const e of G.enemies) {
-      if (e.state !== 'fly') continue;
+      if (e.state !== 'fly' && e.state !== 'up') continue;
       for (let i = e.runes.length - 1; i >= 0; i--) {
         if (e.runes[i] === id) {
           const [bx, by] = balloonPos(e, i);
@@ -203,16 +203,16 @@
       G.effects.push({ kind: 'flash', life: 0.3 });
       let kills = 0;
       for (const e of G.enemies) {
-        if (e.state !== 'fly') continue;
+        if (e.state !== 'fly' && e.state !== 'up') continue;
         if (e.type === 'king') {
-          for (let k = 0; k < 10 && e.state === 'fly'; k++) removeBalloon(e, 0);
+          for (let k = 0; k < 10 && e.state !== 'dead'; k++) removeBalloon(e, 0);
           if (e.state === 'dead') kills++;
         } else { killEnemy(e, true); kills++; }
       }
       if (G.chest && G.chest.state === 'fly') { G.chest.state = 'fall'; G.chest.vy = 60; }
       comboBonus(kills, W / 2, 340);
     } else if (sp.id === 'back') {
-      for (const e of G.enemies) if (e.state === 'fly') { e.state = 'up'; e.vy = -Math.max(120, e.vy * 2); }
+      for (const e of G.enemies) if (e.state === 'fly') { e.state = 'up'; e.vy = -Math.abs(e.vy); }
     }
   }
 
@@ -259,7 +259,7 @@
         e.y += e.vy * dt;
         if (e.y >= GROUND) { e.y = GROUND; e.state = 'gone'; burst(e.x, GROUND - 10, '#999'); }
       } else if (e.state === 'up') {
-        e.y += e.vy * dt;
+        e.y += e.vy * slow * dt;
         if (e.y < -60) e.state = 'gone';
       }
     }
@@ -286,16 +286,17 @@
   }
 
   // ---------------- drawing ----------------
-  function drawRune(id, cx, cy, size, color, lw) {
-    const s = RUNES[id].stroke;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of s) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
-    const k = size / Math.max(maxX - minX, maxY - minY, 0.001);
-    const ox = cx - (minX + maxX) / 2 * k, oy = cy - (minY + maxY) / 2 * k;
-    ctx.strokeStyle = color; ctx.lineWidth = lw || 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath();
-    s.forEach((p, i) => i ? ctx.lineTo(ox + p[0] * k, oy + p[1] * k) : ctx.moveTo(ox + p[0] * k, oy + p[1] * k));
-    ctx.stroke();
+  // Rune pictures from Runes.docx; a thin dark shadow keeps light colours readable.
+  function drawRune(id, cx, cy, size, alpha) {
+    const img = IMG[id];
+    if (!img || !img.complete || !img.naturalWidth) return;
+    const k = size / Math.max(img.naturalWidth, img.naturalHeight);
+    const w = img.naturalWidth * k, h = img.naturalHeight * k;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 1.5;
+    ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+    ctx.restore();
   }
 
   function drawBalloon(x, y, r, fill, rune, hx, hy) {
@@ -309,7 +310,7 @@
     if (rune === '?') {
       ctx.fillStyle = '#666'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('?', x, y + 1);
-    } else if (rune) drawRune(rune, x, y, r * 1.05, '#111', 2.2);
+    } else if (rune) drawRune(rune, x, y, r * 1.5);
   }
 
   function drawStick(x, y, color, s, crown, falling) {
@@ -398,7 +399,7 @@
       ctx.fillStyle = pend ? sp.color : '#fff';
       ctx.strokeStyle = can || pend ? '#222' : '#bbb'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      drawRune(sp.rune, b.x, b.y - 5, 26, pend ? '#fff' : can ? '#222' : '#bbb', 2.4);
+      drawRune(sp.rune, b.x, b.y - 5, 30, can || pend ? 1 : 0.3);
       ctx.fillStyle = pend ? '#fff' : can ? '#222' : '#aaa';
       ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(pend ? '畫出來！' : sp.name + ' ●' + sp.price, b.x, b.y + 22);
@@ -506,7 +507,7 @@
 
   function candidates() {
     const s = new Set();
-    for (const e of G.enemies) if (e.state === 'fly') e.runes.forEach(r => s.add(r));
+    for (const e of G.enemies) if (e.state === 'fly' || e.state === 'up') e.runes.forEach(r => s.add(r));
     if (G.chest && G.chest.state === 'fly') s.add(G.chest.rune);
     for (const sp of CFG.spells) if (G.pending[sp.id]) s.add(sp.rune);
     return [...s];

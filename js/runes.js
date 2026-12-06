@@ -1,252 +1,235 @@
-// Rune shapes + $P point-cloud recognizer (no rotation normalisation,
-// stroke order / direction independent).
+// Rule-based rune recognition (see spec section 符文 / 符文辨識).
+// Each rune has a check that turns stroke features into a 0..1 score.
 (function (root) {
   'use strict';
 
-  // ---------- shape helpers (unit box, y grows downward) ----------
-  const D2R = Math.PI / 180;
-  function arc(cx, cy, r, a0, a1, steps, rx) {
-    const pts = [];
-    rx = rx || r;
-    for (let i = 0; i <= steps; i++) {
-      const a = (a0 + (a1 - a0) * i / steps) * D2R;
-      pts.push([cx + rx * Math.cos(a), cy + r * Math.sin(a)]);
-    }
-    return pts;
-  }
-  function fn(f, t0, t1, steps) {
-    const pts = [];
-    for (let i = 0; i <= steps; i++) pts.push(f(t0 + (t1 - t0) * i / steps));
-    return pts;
-  }
-
-  // Chaikin smoothing for hand-traced point lists.
-  function smooth(pts, iters) {
-    for (let k = 0; k < (iters || 2); k++) {
-      const o = [pts[0]];
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1];
-        o.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
-      }
-      o.push(pts[pts.length - 1]);
-      pts = o;
-    }
-    return pts;
-  }
-
-  // id -> { kind, name, stroke: [[x,y],...] (shown on balloons + main template),
-  //         alt: [stroke, ...] (extra templates: traced handwriting / variants) }
-  // Coordinates in any scale; everything is normalised before use.
+  // ---------------- rune list ----------------
+  // ref: rough trace of the rune drawing (from the spec's overview picture),
+  //      only used by tests / the test page as an example stroke.
   const RUNES = {
-    rune_01: { kind: 'normal', name: 'V', stroke: [[0, 0], [0.5, 1], [1, 0]] },
-    rune_02: { kind: 'normal', name: 'Λ', stroke: [[0, 1], [0.5, 0], [1, 1]] },
-    rune_03: { kind: 'normal', name: '—', stroke: [[0, 0.5], [1, 0.5]] },
-    rune_04: { kind: 'normal', name: '|', stroke: [[0.5, 0], [0.5, 1]] },
-    // two arms crossing above a loop at the bottom (traced from Basic Runes.png)
-    rune_05: { kind: 'normal', name: 'γ', stroke: smooth([[75, 182], [92, 188], [106, 198], [118, 213], [126, 232], [128, 250], [127, 262], [112, 259], [98, 248], [95, 232], [102, 212], [116, 195], [132, 176]]) },
-    // O with a small opening at the top
-    rune_06: { kind: 'normal', name: 'O', stroke: arc(0.5, 0.5, 0.5, -68, 248, 40) },
-    rune_07: { kind: 'normal', name: 'Z', stroke: [[0, 0], [1, 0], [0, 1], [1, 1]] },
-    rune_08: { kind: 'normal', name: 'ε', stroke: arc(0.5, 0.26, 0.26, -50, -270, 14, 0.45).concat(arc(0.5, 0.74, 0.26, -90, -310, 14, 0.45)) },
-    rune_09: { kind: 'normal', name: 'S', stroke: arc(0.5, 0.25, 0.25, -10, -270, 14, 0.4).concat(arc(0.5, 0.75, 0.25, -90, 170, 14, 0.4)) },
-    // purple runes traced from Purple Runes.png
-    rune_11: { kind: 'purple', name: 'ʄ', stroke: smooth([[142, 43], [165, 43], [178, 38], [189, 27], [187, 16], [178, 14], [171, 24], [176, 40], [180, 60], [182, 85], [183, 110], [182, 130], [177, 136], [167, 128], [162, 112], [168, 99], [185, 89], [205, 80], [227, 73]]) },
-    rune_12: { kind: 'purple', name: 'ɰ', stroke: smooth([[72, 240], [80, 270], [92, 298], [105, 282], [130, 245], [145, 270], [158, 288], [170, 280], [195, 235], [205, 260], [220, 292], [245, 250], [275, 203]], 1) },
-    rune_13: { kind: 'purple', name: 'ꝗ', stroke: smooth([[117, 445], [130, 430], [143, 410], [148, 380], [147, 350], [138, 335], [125, 340], [112, 360], [125, 370], [150, 378], [180, 383], [208, 380], [230, 365], [238, 345], [232, 333], [212, 333], [192, 347], [180, 370], [178, 400], [179, 430], [180, 458]]) },
-    spell_slow: { kind: 'spell', name: '螺旋', stroke: fn(t => {
-      const r = 0.5 * (1 - t / (Math.PI * 4.6));
-      return [0.5 + r * Math.cos(t), 0.5 + r * Math.sin(t)];
-    }, 0, Math.PI * 4.2, 60) },
-    spell_bolt: { kind: 'spell', name: '閃電', stroke: [[232, 30], [188, 90], [267, 92], [208, 157]] },
-    spell_fire: { kind: 'spell', name: '愛心', stroke: fn(t => {
-      const x = 16 * Math.pow(Math.sin(t), 3);
-      const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
-      return [0.5 + x / 34, 0.45 - y / 34];
-    }, 0, Math.PI * 2, 48) },
-    spell_back: { kind: 'spell', name: 'Ω', stroke: [[200, 368], [245, 367]].concat(smooth([[245, 367], [230, 350], [218, 330], [220, 310], [240, 303], [265, 302], [285, 304], [292, 325], [290, 355], [283, 370]])).concat([[283, 370], [325, 378]]) },
+    rune_1: { kind: 'normal', name: 'V', ref: [[35, 50], [50, 130], [70, 180], [85, 212], [110, 160], [135, 100], [158, 55]] },
+    rune_2: { kind: 'normal', name: 'Λ', ref: [[215, 210], [240, 150], [285, 52], [310, 120], [343, 212]] },
+    rune_3: { kind: 'normal', name: '有出口的圓', ref: [[442, 70], [425, 68], [400, 85], [390, 120], [392, 160], [410, 185], [440, 192], [480, 185], [515, 170], [530, 150], [528, 120], [515, 95], [485, 75]] },
+    rune_4: { kind: 'normal', name: 'γ', ref: [[600, 52], [620, 80], [640, 100], [660, 125], [678, 160], [672, 185], [648, 213], [615, 207], [595, 190], [598, 150], [615, 120], [640, 95], [665, 65], [690, 47]] },
+    rune_5: { kind: 'normal', name: 'Z', ref: [[765, 63], [885, 63], [820, 120], [760, 190], [765, 198], [895, 197]] },
+    rune_6: { kind: 'normal', name: '橫線', ref: [[936, 131], [1000, 129], [1077, 128]] },
+    rune_7: { kind: 'normal', name: '直線', ref: [[1190, 48], [1188, 120], [1188, 210]] },
+    purple_1: { kind: 'purple', name: 'W', ref: [[28, 320], [40, 388], [78, 322], [100, 392], [130, 322], [148, 392], [166, 325]] },
+    purple_2: { kind: 'purple', name: '雙圈', ref: [[235, 428], [255, 405], [265, 370], [265, 330], [255, 295], [240, 275], [220, 280], [212, 305], [215, 335], [232, 350], [262, 353], [292, 353], [325, 352], [345, 335], [345, 300], [330, 288], [305, 285], [292, 300], [290, 340], [292, 380], [298, 420], [303, 438]] },
+    purple_3: { kind: 'purple', name: '£', ref: [[420, 320], [450, 323], [480, 322], [505, 310], [512, 290], [500, 272], [480, 272], [465, 290], [460, 320], [458, 360], [455, 385], [445, 415], [430, 438], [412, 430], [405, 405], [420, 390], [460, 382], [490, 388], [515, 392]] },
+    spell_lightning: { kind: 'spell', name: '閃電', ref: [[640, 273], [625, 305], [607, 357], [640, 348], [680, 340], [665, 380], [655, 410], [643, 440]] },
+    spell_slow: { kind: 'spell', name: '螺旋', ref: [[858, 272], [835, 268], [800, 280], [775, 310], [765, 360], [775, 410], [810, 435], [850, 435], [878, 405], [885, 365], [870, 330], [840, 318], [810, 325], [793, 355], [795, 390], [820, 410], [850, 400], [860, 370], [845, 355], [825, 362], [820, 380], [830, 382]] },
+    spell_fire: { kind: 'spell', name: '愛心', ref: [[985, 415], [968, 385], [950, 350], [940, 315], [940, 295], [955, 285], [975, 278], [995, 290], [1008, 318], [1020, 300], [1040, 282], [1065, 278], [1073, 300], [1072, 340], [1055, 380], [1040, 405], [1020, 435]] },
+    spell_reverse: { kind: 'spell', name: 'Ω', ref: [[1118, 402], [1140, 402], [1158, 405], [1150, 385], [1140, 365], [1132, 340], [1135, 320], [1150, 308], [1185, 302], [1215, 315], [1228, 335], [1228, 360], [1215, 380], [1200, 405], [1230, 406], [1260, 407]] },
   };
+  const IDS = Object.keys(RUNES);
+  const NORMAL = IDS.filter(k => RUNES[k].kind === 'normal');
+  const PURPLE = IDS.filter(k => RUNES[k].kind === 'purple');
 
-
-  const ALT = {
-    rune_01: [[[30, 40], [32, 75], [40, 100], [55, 85], [70, 65], [90, 40]]],
-    rune_02: [[[130, 100], [140, 70], [155, 32], [165, 60], [175, 85], [177, 105]]],
-    rune_03: [[[223, 67], [260, 66], [289, 65]]],
-    rune_04: [[[333, 32], [333, 70], [330, 95], [328, 120]]],
-    rune_06: [arc(0.5, 0.5, 0.5, -60, 240, 40), arc(0.5, 0.5, 0.5, -82, 262, 40, 0.42)],
-    rune_07: [
-      [[77, 305], [127, 302], [120, 312], [85, 345], [52, 376], [95, 375], [135, 374]],
-      [[0.15, 0], [1, 0], [0, 1], [0.85, 1]],
-      [[0, 0], [0.6, 0], [0, 1], [0.6, 1]],
-      [[0, 0], [1, 0], [0, 0.6], [1, 0.6]],
-      [[0, 0], [0.9, 0.05], [0.1, 0.95], [1, 1]],
-      smooth([[0, 0], [0.8, 0], [1, 0.05], [0.1, 0.9], [0, 1], [1, 1]]),
-    ],
-    rune_08: [smooth([[285, 307], [265, 288], [240, 295], [238, 325], [262, 340]]).concat(smooth([[262, 340], [250, 355], [255, 385], [285, 392], [303, 375]]))],
-    rune_09: [smooth([[117, 407], [72, 403], [68, 425], [110, 435], [117, 465], [85, 468], [65, 455]])],
-    spell_bolt: [[[0.75, 0], [0.1, 0.55], [0.9, 0.45], [0.25, 1]], [[0.7, 0], [0.15, 0.5], [0.85, 0.5], [0.3, 1]]],
-    spell_back: [[[0, 1], [0.32, 1], [0.17, 0.7]].concat(arc(0.5, 0.48, 0.36, 145, 395, 20)).concat([[0.68, 1], [1, 1]])],
-  };
-  for (const id in ALT) RUNES[id].alt = ALT[id];
-
-  // Shape rules checked on the drawn stroke, on top of the $P match.
-  //   line: must be (true) / must not be (default) a straight line
-  //   corners: [min, max] number of sharp turns
-  //   closed: start and end must be near each other (true) or far apart (false)
-  const RULES = {
-    rune_01: { corners: [1, 2] },
-    rune_02: { corners: [1, 2] },
-    rune_03: { line: true },
-    rune_04: { line: true },
-    rune_06: { corners: [0, 1], closed: true },
-    rune_07: { corners: [2, 3] },
-    rune_08: { corners: [1, 3], closed: false },
-    rune_12: { corners: [3, 7] },
-    spell_bolt: { corners: [2, 3] },
-    spell_back: { corners: [2, 5] },
-  };
-
-  const NORMAL = Object.keys(RUNES).filter(k => RUNES[k].kind === 'normal');
-  const PURPLE = Object.keys(RUNES).filter(k => RUNES[k].kind === 'purple');
-
-  // ---------- $P recognizer ----------
-  const N = 40;
-  function pathLength(pts) {
-    let d = 0;
-    for (let i = 1; i < pts.length; i++) d += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    return d;
+  // Images drawn on balloons / buttons (from Runes.docx, white removed).
+  const IMG = {};
+  if (typeof Image !== 'undefined') {
+    for (const id of IDS) { IMG[id] = new Image(); IMG[id].src = 'runes/' + id + '.png'; }
   }
+
+  // ---------------- geometry helpers ----------------
+  const N = 64, K = 3, CORNER_DEG = 55;
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  function pathLength(pts) { let d = 0; for (let i = 1; i < pts.length; i++) d += dist(pts[i], pts[i - 1]); return d; }
   function resample(pts, n) {
     const I = pathLength(pts) / (n - 1);
     const src = pts.map(p => [p[0], p[1]]);
-    const out = [[src[0][0], src[0][1]]];
+    const out = [src[0].slice()];
     let D = 0;
     for (let i = 1; i < src.length; i++) {
-      const d = Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1]);
+      const d = dist(src[i], src[i - 1]);
       if (D + d >= I && d > 0) {
         const t = (I - D) / d;
         const q = [src[i - 1][0] + t * (src[i][0] - src[i - 1][0]), src[i - 1][1] + t * (src[i][1] - src[i - 1][1])];
-        out.push(q);
-        src.splice(i, 0, q);
-        D = 0;
+        out.push(q); src.splice(i, 0, q); D = 0;
       } else D += d;
     }
     while (out.length < n) out.push(src[src.length - 1].slice());
     return out.slice(0, n);
   }
-  function normalize(pts) {
-    let pts2 = resample(pts, N);
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of pts2) {
-      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
-      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
-    }
-    const size = Math.max(maxX - minX, maxY - minY) || 1;
-    pts2 = pts2.map(p => [(p[0] - minX) / size, (p[1] - minY) / size]);
-    let cx = 0, cy = 0;
-    for (const p of pts2) { cx += p[0]; cy += p[1]; }
-    cx /= N; cy /= N;
-    return pts2.map(p => [p[0] - cx, p[1] - cy]);
+  function segIntersect(a, b, c, d) {
+    const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+    return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
   }
-  function cloudDistance(a, b, start) {
-    const matched = new Array(N).fill(false);
-    let sum = 0, i = start;
-    do {
-      let min = Infinity, idx = -1;
-      for (let j = 0; j < N; j++) {
-        if (matched[j]) continue;
-        const d = (a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2;
-        if (d < min) { min = d; idx = j; }
-      }
-      matched[idx] = true;
-      const w = 1 - ((i - start + N) % N) / N;
-      sum += w * Math.sqrt(min);
-      i = (i + 1) % N;
-    } while (i !== start);
-    return sum;
+  // 0 at `bad`, 1 at `good`, linear in between (works in either direction)
+  function ramp(x, bad, good) {
+    const t = (x - bad) / (good - bad);
+    return Math.max(0, Math.min(1, t));
   }
-  function greedyMatch(a, b) {
-    const step = Math.floor(Math.pow(N, 0.5));
-    let min = Infinity;
-    for (let i = 0; i < N; i += step) {
-      min = Math.min(min, cloudDistance(a, b, i), cloudDistance(b, a, i));
-    }
-    return min;
-  }
+  const unit = v => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; };
 
-  // ---------- shape features ----------
-  const FN = 64, FK = 4, CORNER_DEG = 70;
+  // ---------------- features ----------------
   function features(points) {
-    let pts = resample(points, FN);
-    // light smoothing so finger jitter does not count as sharp turns
+    if (!points || points.length < 3) return null;
+    const raw = pathLength(points);
+    if (raw < 15) return null;
+    let pts = resample(points, N);
     for (let k = 0; k < 2; k++) {
-      pts = pts.map((p, i) => (i === 0 || i === FN - 1) ? p
+      pts = pts.map((p, i) => (i === 0 || i === N - 1) ? p
         : [0.25 * pts[i - 1][0] + 0.5 * p[0] + 0.25 * pts[i + 1][0], 0.25 * pts[i - 1][1] + 0.5 * p[1] + 0.25 * pts[i + 1][1]]);
     }
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of pts) {
-      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
-      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, lowI = 0;
+    pts.forEach((p, i) => {
+      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]);
+      if (p[1] > maxY) { maxY = p[1]; lowI = i; }
+    });
+    const w = Math.max(maxX - minX, 1), h = Math.max(maxY - minY, 1), size = Math.max(w, h);
+    const len = pathLength(pts);
+
+    // turning angle over a window -> corners (local maxima above CORNER_DEG)
+    const ang = new Array(N).fill(0);
+    for (let i = K; i < N - K; i++) {
+      const v1 = [pts[i][0] - pts[i - K][0], pts[i][1] - pts[i - K][1]];
+      const v2 = [pts[i + K][0] - pts[i][0], pts[i + K][1] - pts[i][1]];
+      const l = Math.hypot(v1[0], v1[1]) * Math.hypot(v2[0], v2[1]);
+      ang[i] = l ? Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / l))) * 180 / Math.PI : 0;
     }
-    const size = Math.max(maxX - minX, maxY - minY) || 1;
-    const a = pts[0], b = pts[FN - 1];
-    const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    // straightness: largest distance from the start-end line, relative to its length
-    let dev = 0;
-    for (const p of pts) {
-      const d = chord ? Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / chord : size;
-      dev = Math.max(dev, d);
-    }
-    // sharp turns: turning angle measured over a window, local maxima above CORNER_DEG
-    const ang = new Array(FN).fill(0);
-    for (let i = FK; i < FN - FK; i++) {
-      const v1x = pts[i][0] - pts[i - FK][0], v1y = pts[i][1] - pts[i - FK][1];
-      const v2x = pts[i + FK][0] - pts[i][0], v2y = pts[i + FK][1] - pts[i][1];
-      const l = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
-      ang[i] = l ? Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / l))) * 180 / Math.PI : 0;
-    }
-    let corners = 0;
-    for (let i = FK; i < FN - FK; i++) {
+    const corners = [];
+    for (let i = K; i < N - K; i++) {
       if (ang[i] < CORNER_DEG) continue;
       let isMax = true;
-      for (let j = i - FK; j <= i + FK; j++) {
-        if (j === i || j < 0 || j >= FN) continue;
-        if (ang[j] > ang[i] || (ang[j] === ang[i] && j < i)) { isMax = false; break; }
+      for (let j = i - K; j <= i + K; j++) {
+        if (j !== i && (ang[j] > ang[i] || (ang[j] === ang[i] && j < i))) { isMax = false; break; }
       }
-      if (isMax) corners++;
+      if (isMax) corners.push({ i, turn: ang[i], p: pts[i] });
     }
-    return { line: chord > 0 && dev / chord < 0.17, corners, gap: chord / size };
+    // pieces between corners
+    const cut = [0].concat(corners.map(c => c.i), [N - 1]);
+    const segs = [];
+    for (let s = 0; s < cut.length - 1; s++) {
+      const part = pts.slice(cut[s], cut[s + 1] + 1);
+      const a = part[0], b = part[part.length - 1];
+      const chord = dist(a, b), arc = pathLength(part);
+      segs.push({ dx: b[0] - a[0], dy: b[1] - a[1], len: chord || 1, straight: arc ? chord / arc : 1 });
+    }
+    // closed spaces: self-crossings + places where the stroke touches itself
+    const events = [];
+    for (let i = 0; i < N - 1; i++) {
+      for (let j = i + 2; j < N - 1; j++) {
+        if (segIntersect(pts[i], pts[i + 1], pts[j], pts[j + 1])) events.push([i, j]);
+        else if (j - i >= 10 && !(i < 4 && j > N - 6) && dist(pts[i], pts[j]) < 0.06 * size) events.push([i, j]);
+      }
+    }
+    const clusters = [];
+    for (const e of events) {
+      const c = clusters.find(c => Math.abs(c[0] - e[0]) <= 5 && Math.abs(c[1] - e[1]) <= 5);
+      if (c) { c[0] = e[0]; c[1] = e[1]; } else clusters.push(e.slice());
+    }
+    // signed turning (y points down: positive = clockwise on screen)
+    let turn = 0;
+    for (let i = 1; i < N - 1; i++) {
+      const a = [pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]];
+      const b = [pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]];
+      turn += Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]) * 180 / Math.PI;
+    }
+    const first = pts[0], last = pts[N - 1];
+    return {
+      pts, w, h, size, len, corners, segs, loops: clusters.length, turn,
+      gap: dist(first, last) / size,
+      straight: dist(first, last) / len,
+      chordDir: unit([last[0] - first[0], last[1] - first[1]]),
+      startDir: unit([pts[5][0] - first[0], pts[5][1] - first[1]]),
+      endDir: unit([last[0] - pts[N - 6][0], last[1] - pts[N - 6][1]]),
+      lowFrac: lowI / (N - 1),
+      firstY: (first[1] - minY) / h, lastY: (last[1] - minY) / h,
+    };
   }
-  function passesRules(id, f) {
-    const r = RULES[id] || {};
-    if (!!r.line !== f.line) return false;
-    if (r.corners && (f.corners < r.corners[0] || f.corners > r.corners[1])) return false;
-    if (r.closed === true && f.gap > 0.55) return false;
-    if (r.closed === false && f.gap < 0.45) return false;
-    return true;
-  }
 
-  const TEMPLATES = {};
-  for (const id in RUNES) TEMPLATES[id] = [RUNES[id].stroke].concat(RUNES[id].alt || []).map(normalize);
+  // ---------------- per-rune checks (spec 符文判斷標準) ----------------
+  const sharp = c => ramp(c ? c.turn : 0, 62, 85); // turn > 90° = acute angle; smoothing rounds corners a bit
+  const allStraight = (f, bad, good) => Math.min(...f.segs.map(s => ramp(s.straight, bad, good)));
+  const noLoop = f => f.loops === 0 ? 1 : 0;
+  const dirScore = d => ramp(d, 0.25, 0.55); // unit component mostly in that direction
+  const top2 = f => f.corners.slice().sort((a, b) => b.turn - a.turn).slice(0, 2).sort((a, b) => a.i - b.i);
 
-  // Distance -> 0..1 similarity.
-  function toScore(d) { return Math.max(0, 1 - d / 7); }
+  const CHECKS = {
+    // V: down then up, one sharp turn, no closed space, both strokes fairly straight
+    rune_1: f => f.corners.length !== 1 ? 0 : Math.min(sharp(f.corners[0]), noLoop(f), allStraight(f, 0.8, 0.92),
+      dirScore(f.segs[0].dy / f.segs[0].len), dirScore(-f.segs[1].dy / f.segs[1].len)),
+    // Λ: up then down
+    rune_2: f => f.corners.length !== 1 ? 0 : Math.min(sharp(f.corners[0]), noLoop(f), allStraight(f, 0.8, 0.92),
+      dirScore(-f.segs[0].dy / f.segs[0].len), dirScore(f.segs[1].dy / f.segs[1].len)),
+    // circle that keeps an opening (ends must not join), any direction
+    rune_3: f => Math.min(noLoop(f), f.corners.length <= 1 ? 1 : 0, ramp(Math.abs(f.turn), 240, 290), ramp(Math.abs(f.turn), 470, 420),
+      ramp(f.gap, 0.05, 0.1), ramp(f.gap, 0.8, 0.6), ramp(f.w / f.h, 0.45, 0.6), ramp(f.h / f.w, 0.45, 0.6)),
+    // γ: arc from the top down, back up the other side crossing it -> one closed space; both ends at the top
+    rune_4: f => Math.min(f.loops === 1 ? 1 : 0, ramp(f.firstY, 0.5, 0.3), ramp(f.lastY, 0.5, 0.3),
+      ramp(f.lowFrac, 0.15, 0.3), ramp(f.lowFrac, 0.85, 0.7)),
+    // Z: two sharp turns, three straight strokes, top and bottom strokes horizontal, no closed space
+    rune_5: f => {
+      if (f.corners.length !== 2) return 0;
+      const [a, b, c] = f.segs;
+      return Math.min(noLoop(f), sharp(f.corners[0]), sharp(f.corners[1]), allStraight(f, 0.8, 0.92),
+        ramp(Math.abs(a.dx) / a.len, 0.7, 0.88), ramp(Math.abs(c.dx) / c.len, 0.7, 0.88),
+        Math.sign(a.dx) === Math.sign(c.dx) && Math.sign(b.dx) === -Math.sign(a.dx) ? 1 : 0,
+        ramp(f.w / f.h, 0.5, 0.7));
+    },
+    // horizontal straight line
+    rune_6: f => Math.min(ramp(f.straight, 0.88, 0.95), ramp(Math.abs(f.chordDir[0]), 0.87, 0.94)),
+    // vertical straight line
+    rune_7: f => Math.min(ramp(f.straight, 0.88, 0.95), ramp(Math.abs(f.chordDir[1]), 0.87, 0.94)),
+    // W: five turns, wider than tall
+    purple_1: f => Math.min(f.corners.length === 5 ? 1 : (f.corners.length === 4 || f.corners.length === 6) ? 0.6 : 0,
+      noLoop(f), ramp(f.w / f.h, 0.9, 1.2)),
+    // two closed spaces, starts going up, ends going down
+    purple_2: f => Math.min(f.loops === 2 ? 1 : 0, dirScore(-f.startDir[1]), dirScore(f.endDir[1])),
+    // two closed spaces, starts sideways and ends in the same sideways direction
+    purple_3: f => Math.min(f.loops === 2 ? 1 : 0, ramp(Math.abs(f.startDir[0]), 0.55, 0.8),
+      ramp(Math.sign(f.startDir[0]) * f.endDir[0], 0.45, 0.75)),
+    // lightning: two sharp turns, taller than wide, first and last strokes steep
+    spell_lightning: f => {
+      if (f.corners.length < 2 || f.corners.length > 3) return 0;
+      const [c1, c2] = top2(f);
+      const p = f.pts, a = p[0], m1 = p[c1.i], m2 = p[c2.i], b = p[N - 1];
+      const steep = (u, v) => Math.abs(v[1] - u[1]) / (dist(u, v) || 1);
+      // the three strokes between the two turns must be fairly straight
+      const straightPart = (i, j) => { const part = p.slice(i, j + 1); return dist(part[0], part[part.length - 1]) / (pathLength(part) || 1); };
+      const str = Math.min(straightPart(0, c1.i), straightPart(c1.i, c2.i), straightPart(c2.i, N - 1));
+      return Math.min(noLoop(f), sharp(c1), sharp(c2), f.corners.length === 2 ? 1 : 0.7, ramp(str, 0.82, 0.92),
+        ramp(f.h / f.w, 1.1, 1.5), ramp(steep(a, m1), 0.55, 0.75), ramp(steep(m2, b), 0.55, 0.75));
+    },
+    // counter-clockwise spiral, at least 1.5 turns
+    spell_slow: f => f.loops > 1 ? 0 : ramp(-f.turn, 490, 545),
+    // heart: starts going up, two humps with a corner between them, ends going down
+    spell_fire: f => {
+      const mid = f.corners.filter(c => c.i > N * 0.25 && c.i < N * 0.75).sort((a, b) => b.turn - a.turn)[0];
+      if (!mid || f.loops > 1) return 0;
+      const before = Math.min(...f.pts.slice(0, mid.i).map(p => p[1]));
+      const after = Math.min(...f.pts.slice(mid.i).map(p => p[1]));
+      const dip = Math.min(mid.p[1] - before, mid.p[1] - after) / f.h;
+      return Math.min(dirScore(-f.startDir[1]), dirScore(f.endDir[1]), ramp(mid.turn, 55, 80), ramp(dip, 0.04, 0.12));
+    },
+    // Ω: short sideways line, up into an open loop, sideways line out in the same direction
+    spell_reverse: f => Math.min(noLoop(f), f.corners.length >= 2 ? 1 : 0.3,
+      ramp(Math.abs(f.startDir[0]), 0.6, 0.85), ramp(Math.sign(f.startDir[0]) * f.endDir[0], 0.6, 0.85),
+      ramp(f.firstY, 0.5, 0.7), ramp(f.lastY, 0.5, 0.7), ramp(f.gap, 0.25, 0.45)),
+  };
 
-  // Recognise `points` against only the candidate rune ids.
-  function recognize(points, candidates) {
-    if (!points || points.length < 3 || !candidates.length) return null;
-    const p = normalize(points);
+  function scoreAll(points, ids) {
     const f = features(points);
-    let best = null, second = null;
-    for (const id of candidates) {
-      const t = TEMPLATES[id];
-      if (!t || !passesRules(id, f)) continue;
+    const out = {};
+    for (const id of ids || IDS) {
       let s = 0;
-      for (const v of t) s = Math.max(s, toScore(greedyMatch(p, v)));
-      if (!best || s > best.score) { second = best; best = { id, score: s }; }
-      else if (!second || s > second.score) second = { id, score: s };
+      if (f) { try { s = CHECKS[id](f) || 0; } catch (e) { s = 0; } }
+      out[id] = Math.max(0, Math.min(1, s));
     }
+    return out;
+  }
+
+  // Best candidate (only the runes currently on screen / pending spells).
+  function recognize(points, candidates) {
+    if (!candidates || !candidates.length) return null;
+    const s = scoreAll(points, candidates);
+    let best = null;
+    for (const id of candidates) if (!best || s[id] > best.score) best = { id, score: s[id] };
     return best;
   }
 
-  root.Runes = { RUNES, NORMAL, PURPLE, recognize, normalize, features, passesRules, RULES, THRESHOLD: 0.6 };
+  root.Runes = { RUNES, IDS, NORMAL, PURPLE, IMG, recognize, scoreAll, features, THRESHOLD: 0.5 };
 })(typeof window !== 'undefined' ? window : globalThis);
