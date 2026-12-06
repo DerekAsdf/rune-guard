@@ -65,8 +65,23 @@
   const unit = v => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; };
 
   // ---------------- features ----------------
+  // Drop points that repeat one of the last few points (iOS re-sent coalesced events).
+  function dedupe(points) {
+    const out = [];
+    for (const p of points) {
+      let dup = false;
+      for (let k = Math.max(0, out.length - 6); k < out.length; k++) {
+        if (out[k][0] === p[0] && out[k][1] === p[1]) { dup = true; break; }
+      }
+      if (!dup) out.push(p);
+    }
+    return out;
+  }
+
   function features(points) {
     if (!points || points.length < 3) return null;
+    points = dedupe(points);
+    if (points.length < 3) return null;
     const raw = pathLength(points);
     if (raw < 15) return null;
     let pts = resample(points, N);
@@ -109,11 +124,18 @@
       segs.push({ dx: b[0] - a[0], dy: b[1] - a[1], len: chord || 1, straight: arc ? chord / arc : 1 });
     }
     // closed spaces: self-crossings + places where the stroke touches itself
+    // a closed space must enclose some area (two legs running close together do not count)
+    const enclosed = (i, j) => {
+      let a = 0;
+      for (let k = i; k < j; k++) a += pts[k][0] * pts[k + 1][1] - pts[k + 1][0] * pts[k][1];
+      a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
+      return Math.abs(a) / 2 / (size * size) >= 0.012;
+    };
     const events = [];
     for (let i = 0; i < N - 1; i++) {
       for (let j = i + 2; j < N - 1; j++) {
-        if (segIntersect(pts[i], pts[i + 1], pts[j], pts[j + 1])) events.push([i, j]);
-        else if (j - i >= 10 && !(i < 4 && j > N - 6) && dist(pts[i], pts[j]) < 0.06 * size) events.push([i, j]);
+        if (segIntersect(pts[i], pts[i + 1], pts[j], pts[j + 1])) { if (enclosed(i + 1, j)) events.push([i, j]); }
+        else if (j - i >= 10 && !(i < 4 && j > N - 6) && dist(pts[i], pts[j]) < 0.06 * size && enclosed(i, j)) events.push([i, j]);
       }
     }
     const clusters = [];
@@ -142,7 +164,7 @@
   }
 
   // ---------------- per-rune checks (spec 符文判斷標準) ----------------
-  const sharp = c => ramp(c ? c.turn : 0, 62, 85); // turn > 90° = acute angle; smoothing rounds corners a bit
+  const sharp = c => ramp(c ? c.turn : 0, 50, 65); // turn > 90° = acute angle; smoothing rounds corners a bit
   const allStraight = (f, bad, good) => Math.min(...f.segs.map(s => ramp(s.straight, bad, good)));
   const noLoop = f => f.loops === 0 ? 1 : 0;
   const dirScore = d => ramp(d, 0.25, 0.55); // unit component mostly in that direction
@@ -156,8 +178,9 @@
     rune_2: f => f.corners.length !== 1 ? 0 : Math.min(sharp(f.corners[0]), noLoop(f), allStraight(f, 0.8, 0.92),
       dirScore(-f.segs[0].dy / f.segs[0].len), dirScore(f.segs[1].dy / f.segs[1].len)),
     // circle that keeps an opening (ends must not join), any direction
-    rune_3: f => Math.min(noLoop(f), f.corners.length <= 1 ? 1 : 0, ramp(Math.abs(f.turn), 240, 290), ramp(Math.abs(f.turn), 470, 420),
-      ramp(f.gap, 0.05, 0.1), ramp(f.gap, 0.8, 0.6), ramp(f.w / f.h, 0.45, 0.6), ramp(f.h / f.w, 0.45, 0.6)),
+    rune_3: f => Math.min(noLoop(f), f.corners.filter(c => c.i > 5 && c.i < N - 6).length <= 1 ? 1 : 0,
+      ramp(Math.abs(f.turn), 240, 290), ramp(Math.abs(f.turn), 470, 420),
+      ramp(f.gap, 0.05, 0.1), ramp(f.gap, 0.88, 0.68), ramp(f.w / f.h, 0.35, 0.5), ramp(f.h / f.w, 0.35, 0.5)),
     // γ: arc from the top down, back up the other side crossing it -> one closed space; both ends at the top
     rune_4: f => Math.min(f.loops === 1 ? 1 : 0, ramp(f.firstY, 0.5, 0.3), ramp(f.lastY, 0.5, 0.3),
       ramp(f.lowFrac, 0.15, 0.3), ramp(f.lowFrac, 0.85, 0.7)),
@@ -176,9 +199,9 @@
     rune_7: f => Math.min(ramp(f.straight, 0.88, 0.95), ramp(Math.abs(f.chordDir[1]), 0.87, 0.94)),
     // W: five turns, wider than tall
     purple_1: f => Math.min(f.corners.length === 5 ? 1 : (f.corners.length === 4 || f.corners.length === 6) ? 0.6 : 0,
-      noLoop(f), ramp(f.w / f.h, 0.9, 1.2)),
+      noLoop(f), ramp(f.w / f.h, 0.75, 0.95), ramp(Math.min(f.firstY, f.lastY), 0.45, 0.25), ramp(Math.abs(f.turn), 400, 300)), // W starts or ends at the top
     // two closed spaces, starts going up, ends going down
-    purple_2: f => Math.min(f.loops === 2 ? 1 : 0, dirScore(-f.startDir[1]), dirScore(f.endDir[1])),
+    purple_2: f => Math.min(f.loops === 2 ? 1 : f.loops === 3 ? 0.6 : 0, dirScore(-f.startDir[1]), dirScore(f.endDir[1])),
     // two closed spaces, starts sideways and ends in the same sideways direction
     purple_3: f => Math.min(f.loops === 2 ? 1 : 0, ramp(Math.abs(f.startDir[0]), 0.55, 0.8),
       ramp(Math.sign(f.startDir[0]) * f.endDir[0], 0.45, 0.75)),
@@ -208,7 +231,7 @@
     // Ω: short sideways line, up into an open loop, sideways line out in the same direction
     spell_reverse: f => Math.min(noLoop(f), f.corners.length >= 2 ? 1 : 0.3,
       ramp(Math.abs(f.startDir[0]), 0.6, 0.85), ramp(Math.sign(f.startDir[0]) * f.endDir[0], 0.6, 0.85),
-      ramp(f.firstY, 0.5, 0.7), ramp(f.lastY, 0.5, 0.7), ramp(f.gap, 0.25, 0.45)),
+      ramp(f.firstY, 0.3, 0.5), ramp(f.lastY, 0.3, 0.5), ramp(f.gap, 0.25, 0.45)),
   };
 
   function scoreAll(points, ids) {

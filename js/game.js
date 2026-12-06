@@ -474,6 +474,7 @@
       return;
     }
     G.stroke = [p];
+    G.strokeT = ev.timeStamp || 0;
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
   });
   canvas.addEventListener('pointermove', ev => {
@@ -481,6 +482,9 @@
     let evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
     if (!evs || !evs.length) evs = [ev];
     for (const e of evs) {
+      // iOS Safari can re-send coalesced points that were already delivered
+      if (e.timeStamp && e.timeStamp < (G.strokeT || 0)) continue;
+      if (e.timeStamp) G.strokeT = e.timeStamp;
       const p = toGame(e);
       p[1] = Math.min(p[1], GROUND);
       G.stroke.push(p);

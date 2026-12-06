@@ -1,4 +1,4 @@
-const CACHE = 'rune-guard-v5';
+const CACHE = 'rune-guard-v6';
 const RUNE_IDS = ['rune_1', 'rune_2', 'rune_3', 'rune_4', 'rune_5', 'rune_6', 'rune_7', 'purple_1', 'purple_2', 'purple_3',
   'spell_lightning', 'spell_slow', 'spell_fire', 'spell_reverse'];
 const FILES = ['./', 'index.html', 'test.html', 'js/runes.js', 'js/game.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png']

@@ -63,7 +63,7 @@
 
   // drawing pad
   const cv = $('cv'), ctx = cv.getContext('2d');
-  let stroke = null;
+  let stroke = null, strokeT = 0;
   function size() { const r = cv.getBoundingClientRect(); cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio; redraw(); }
   function redraw() {
     ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
@@ -75,12 +75,16 @@
     ctx.fillStyle = '#27ae60'; ctx.beginPath(); ctx.arc(s[0][0], s[0][1], 5, 0, 7); ctx.fill();
   }
   const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  cv.addEventListener('pointerdown', e => { e.preventDefault(); stroke = [pos(e)]; try { cv.setPointerCapture(e.pointerId); } catch (x) {} redraw(); });
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); stroke = [pos(e)]; strokeT = e.timeStamp || 0; try { cv.setPointerCapture(e.pointerId); } catch (x) {} redraw(); });
   cv.addEventListener('pointermove', e => {
     if (!stroke) return;
     let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     if (!evs || !evs.length) evs = [e];
-    for (const v of evs) stroke.push(pos(v));
+    for (const v of evs) {
+      if (v.timeStamp && v.timeStamp < strokeT) continue; // iOS re-sends old coalesced points
+      if (v.timeStamp) strokeT = v.timeStamp;
+      stroke.push(pos(v));
+    }
     redraw();
   });
   function end() {
