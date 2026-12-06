@@ -22,21 +22,29 @@
     justify-content: center; gap: 14px; }
   .overlay[hidden] { display: none; }
   .dim { background: rgba(0,0,0,.55); color: #fff; }
-  #menu { background: #fbfaf5; color: #222; justify-content: flex-start; padding-top: 6%; box-sizing: border-box; }
+  #menu { background: #fbfaf5; color: #222; justify-content: flex-start; padding-top: 4%; box-sizing: border-box; }
   h1 { margin: 0; font-size: 28px; }
   .sub { margin: 0 0 6px; color: #777; font-size: 13px; }
-  #speeds { display: flex; flex-direction: column; gap: 6px; width: 82%; }
+  #speeds { display: flex; flex-direction: column; gap: 5px; width: 86%; }
   .row { display: flex; align-items: center; font-weight: bold; font-size: 16px; }
   .lbl { flex: 1; }
   .val { width: 40px; white-space: nowrap; text-align: right; margin-right: 10px; }
   .val.wide { width: 70px; }
-  .arrows { display: flex; flex-direction: column; }
-  .arrows button { width: 40px; height: 26px; font-size: 14px; border: 2px solid #222; background: #fff;
-    border-radius: 6px; margin: 1px 0; color: #222; padding: 0; }
+  .arrows { display: flex; gap: 4px; }
+  .arrows button { width: 38px; height: 30px; font-size: 14px; border: 2px solid #222; background: #fff;
+    border-radius: 6px; color: #222; padding: 0; }
   .big { font-size: 20px; font-weight: bold; padding: 12px 0; width: 60%; border: 3px solid #222;
     background: #fff; color: #222; border-radius: 4px; }
   .dim .big { border-color: #fff; background: transparent; color: #fff; }
   #count { font-size: 96px; font-weight: bold; }
+  #mix { margin-top: 4px; }
+  #mixLabels { display: flex; font-size: 12px; font-weight: bold; height: 16px; }
+  #mixLabels span { text-align: center; overflow: visible; white-space: nowrap; }
+  #mixBar { position: relative; display: flex; height: 30px; border: 3px solid #222; box-sizing: border-box;
+    touch-action: none; margin-bottom: 4px; }
+  #mixBar .seg { height: 100%; }
+  #mixBar .cut { position: absolute; top: -9px; bottom: -9px; width: 3px; margin-left: -1.5px; background: #222; }
+  .row .lbl { font-size: inherit; }
   .help { font-size: 12px; color: #666; width: 84%; text-align: center; line-height: 1.5; margin: 0; }
 </style>
 </head>

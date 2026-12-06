@@ -33,6 +33,12 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
   };
   let speeds = Object.assign({}, CFG.defaultSpeed, store.get('rg_speeds', {}));
+  // spawn mix in 5 % units (sum 20) for normal/gold/purple/brown, and kills needed for the king (0 = never)
+  const MIX_TYPES = ['normal', 'gold', 'purple', 'brown'];
+  const DEF_MIX = MIX_TYPES.map(t => Math.round(CFG.types[t].prob * 20));
+  let mix = store.get('rg_mix', DEF_MIX);
+  if (!Array.isArray(mix) || mix.length !== 4 || mix.reduce((a, b) => a + b, 0) !== 20) mix = DEF_MIX.slice();
+  let bossReq = store.get('rg_boss', CFG.kingEvery);
 
   // ---------------- canvas ----------------
   const canvas = document.getElementById('game');
@@ -77,10 +83,10 @@
   function fallSpeed(type) { return (GROUND - startY(type)) / (5 / speeds[type]); }
 
   function spawnSoldier() {
-    let r = Math.random(), type = 'normal';
-    for (const k of ['normal', 'gold', 'purple', 'brown']) {
-      if (r < CFG.types[k].prob) { type = k; break; }
-      r -= CFG.types[k].prob;
+    let r = Math.random() * 20, type = 'normal';
+    for (let i = 0; i < 4; i++) {
+      if (mix[i] > 0 && r < mix[i]) { type = MIX_TYPES[i]; break; }
+      r -= mix[i];
     }
     const n = CFG.types[type].balloons;
     let runes;
@@ -142,7 +148,7 @@
 
   function countKill() {
     G.kills++;
-    if (G.kills >= CFG.kingEvery && !G.enemies.some(e => e.type === 'king' && e.state === 'fly')) {
+    if (bossReq > 0 && G.kills >= bossReq && !G.enemies.some(e => e.type === 'king' && e.state === 'fly')) {
       G.kills = 0;
       spawnKing();
       popup(W / 2, 260, '國王來了！', '#c0392b');
@@ -286,7 +292,7 @@
   }
 
   // ---------------- drawing ----------------
-  // Rune pictures from Runes.docx; a thin dark shadow keeps light colours readable.
+  // Rune pictures from Runes.docx, recoloured black.
   function drawRune(id, cx, cy, size, alpha) {
     const img = IMG[id];
     if (!img || !img.complete || !img.naturalWidth) return;
@@ -294,7 +300,6 @@
     const w = img.naturalWidth * k, h = img.naturalHeight * k;
     ctx.save();
     ctx.globalAlpha = alpha == null ? 1 : alpha;
-    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 1.5;
     ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
     ctx.restore();
   }
@@ -538,11 +543,15 @@
     sr.innerHTML = `<span class="lbl">SpawnRate</span><span class="val wide" id="v_spawn"></span>
       <span class="arrows"><button data-t="spawn" data-d="1">▲</button><button data-t="spawn" data-d="-1">▼</button></span>`;
     box.appendChild(sr);
+    buildMix();
     box.addEventListener('click', ev => {
       const b = ev.target.closest('button');
       if (!b) return;
       const t = b.dataset.t, d = +b.dataset.d;
-      if (t === 'spawn') {
+      if (t === 'boss') {
+        bossReq = Math.min(500, Math.max(0, bossReq + d * 10));
+        store.set('rg_boss', bossReq);
+      } else if (t === 'spawn') {
         const S = CFG.spawn;
         speeds.spawn = Math.round(Math.min(S.max, Math.max(S.min, speeds.spawn + d * S.step)) * 10) / 10;
       } else speeds[t] = Math.round(Math.min(5, Math.max(0.1, speeds[t] + d * 0.1)) * 10) / 10;
@@ -550,9 +559,77 @@
       refreshMenu();
     });
   }
+
+  // Spawn-mix bar: three draggable dividers, snapping to 5 % steps; a segment may shrink to 0 %.
+  const MIX_COLORS = ['#ffffff', '#fff200', '#c8bfe7', '#b97a57'];
+  function buildMix() {
+    const box = $('speeds');
+    const wrap = document.createElement('div');
+    wrap.id = 'mix';
+    wrap.innerHTML = `<div id="mixLabels"></div><div id="mixBar"></div>`;
+    box.appendChild(wrap);
+    const br = document.createElement('div');
+    br.className = 'row';
+    br.innerHTML = `<span class="lbl" style="font-size:14px">Boss Spawn Requirement</span><span class="val" id="v_boss" style="width:56px"></span>
+      <span class="arrows"><button data-t="boss" data-d="1">▲</button><button data-t="boss" data-d="-1">▼</button></span>`;
+    box.appendChild(br);
+    const bar = $('mixBar');
+    let drag = null; // { idx, lastUnit }
+    const unitAt = ev => {
+      const r = bar.getBoundingClientRect();
+      return Math.round(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * 20);
+    };
+    const cuts = () => [mix[0], mix[0] + mix[1], mix[0] + mix[1] + mix[2]];
+    bar.addEventListener('pointerdown', ev => {
+      ev.preventDefault();
+      const r = bar.getBoundingClientRect();
+      const x = (ev.clientX - r.left) / r.width * 20;
+      const c = cuts();
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) best = Math.min(best, Math.abs(c[i] - x));
+      if (best > 2.5) return;
+      const near = [0, 1, 2].filter(i => Math.abs(Math.abs(c[i] - x) - best) < 1e-6);
+      drag = { near, idx: near.length === 1 ? near[0] : null, start: x };
+      try { bar.setPointerCapture(ev.pointerId); } catch (e) {}
+    });
+    bar.addEventListener('pointermove', ev => {
+      if (!drag) return;
+      const u = unitAt(ev), c = cuts();
+      if (drag.idx == null) {
+        // dividers stacked on each other: pick by drag direction
+        const r = bar.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width * 20;
+        if (Math.abs(x - drag.start) < 0.3) return;
+        drag.idx = x > drag.start ? drag.near[drag.near.length - 1] : drag.near[0];
+      }
+      const i = drag.idx;
+      const lo = i ? c[i - 1] : 0, hi = i < 2 ? c[i + 1] : 20;
+      c[i] = Math.min(hi, Math.max(lo, u));
+      mix = [c[0], c[1] - c[0], c[2] - c[1], 20 - c[2]];
+      store.set('rg_mix', mix);
+      refreshMix();
+    });
+    const end = () => { drag = null; };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+  }
+  function refreshMix() {
+    const bar = $('mixBar'), lab = $('mixLabels');
+    let seg = '', txt = '', acc = 0;
+    for (let i = 0; i < 4; i++) {
+      const w = mix[i] * 5;
+      seg += `<div class="seg" style="width:${w}%;background:${MIX_COLORS[i]}"></div>`;
+      txt += `<span style="width:${w}%">${mix[i] ? w + '%' : ''}</span>`;
+      acc += mix[i];
+      if (i < 3) seg += `<div class="cut" style="left:${acc * 5}%"></div>`;
+    }
+    bar.innerHTML = seg;
+    lab.innerHTML = txt;
+  }
   function refreshMenu() {
     for (const t of TYPE_ORDER) $('v_' + t).textContent = speeds[t].toFixed(1);
     $('v_spawn').textContent = `1 / ${speeds.spawn.toFixed(1)}s`;
+    $('v_boss').textContent = bossReq ? bossReq : '不生成';
+    refreshMix();
     $('best').textContent = store.get('rg_best', 0);
   }
 
@@ -600,5 +677,5 @@
   requestAnimationFrame(frame);
 
   // debug hook for testing
-  window.__game = { get G() { return G; }, get mode() { return mode; }, applyRune, candidates, CFG };
+  window.__game = { get G() { return G; }, get mode() { return mode; }, applyRune, candidates, CFG, spawnSoldier, countKill };
 })();
